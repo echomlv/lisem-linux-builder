@@ -6,7 +6,7 @@ on:
       - '*'
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 env:
@@ -50,3 +50,18 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Create compressed Docker image archive
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          image="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${RELEASE_TAG}"
+          archive="lisem-linux-builder:ubuntu24.04-x86_64-${RELEASE_TAG}.tar.gz"
+          docker pull "$image"
+          docker tag "$image" "lisem-linux-builder:ubuntu24.04-x86_64-${RELEASE_TAG}"
+          docker save "lisem-linux-builder:ubuntu24.04-x86_64-${RELEASE_TAG}" | gzip -9 > "$archive"
+
+      - name: Publish GitHub Release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: lisem-linux-builder:ubuntu24.04-x86_64-${{ github.ref_name }}.tar.gz

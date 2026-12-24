@@ -33,6 +33,13 @@ git push origin v1.0.0
 docker pull ghcr.io/echomlv/lisem-linux-builder:v1.0.0
 ```
 
+每次 tag 发布也会在对应的 GitHub Release 附加 Docker 镜像归档，文件名格式为
+`lisem-linux-builder:ubuntu24.04-x86_64-v<tag>.tar.gz`。下载后可导入本地 Docker：
+
+```bash
+docker load -i lisem-linux-builder:ubuntu24.04-x86_64-v1.0.0.tar.gz
+```
+
 ## 许可证
 
 详见 [LICENSE](LICENSE)。
