@@ -74,6 +74,7 @@ RUN set -eux \
         libjpeg-dev:amd64 \
         libpixman-1-dev:amd64 \
         libpulse-dev:amd64 \
+        libstdc++6:amd64 \
         libwayland-dev:amd64 \
         libx11-xcb-dev:amd64 \
         libxcb-cursor-dev:amd64 \

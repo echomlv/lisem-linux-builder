@@ -182,7 +182,13 @@ jobs:
             x86_64-linux-gnu-readelf -h /tmp/t | grep -q "Advanced Micro Devices X86-64"
             x86_64-linux-gnu-ldd /tmp/t
             test "$(qemu-x86_64 /tmp/t)" = "cross-ok"
-            rm -f /tmp/t /tmp/t.c
+            # Verify C++ runtime (libstdc++6:amd64) resolves for lisa-camera packaging
+            printf "#include <iostream>\nint main(){std::cout<<\"cpp-ok\\n\";return 0;}\n" > /tmp/t.cpp
+            x86_64-linux-gnu-g++ /tmp/t.cpp -o /tmp/tcpp
+            x86_64-linux-gnu-ldd /tmp/tcpp | grep -q "/lib/x86_64-linux-gnu/libstdc++.so.6"
+            test -f /usr/share/doc/libstdc++6/copyright
+            test "$(qemu-x86_64 /tmp/tcpp)" = "cpp-ok"
+            rm -f /tmp/t /tmp/t.c /tmp/tcpp /tmp/t.cpp
           '
 
       - name: Push arm64 cross image to GHCR
