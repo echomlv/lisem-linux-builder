@@ -258,6 +258,7 @@ jobs:
       - name: Download image archives
         uses: actions/download-artifact@v4
         with:
+          pattern: archive-*
           path: release-assets
           merge-multiple: true
 
