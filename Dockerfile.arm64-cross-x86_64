@@ -1,0 +1,153 @@
+FROM ubuntu:24.04
+
+ARG BUILD_IMAGE_VERSION=1.0.0
+LABEL org.opencontainers.image.version="${BUILD_IMAGE_VERSION}" \
+      org.opencontainers.image.description="Lisem Linux x86_64 cross-builder running natively on arm64"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CARGO_HOME=/opt/cargo \
+    RUSTUP_HOME=/opt/rustup \
+    PATH=/opt/cross/bin:/opt/build-tools/bin:/opt/cargo/bin:${PATH} \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    LISEM_TARGET_ARCH=x86_64 \
+    LISEM_RUST_TARGET=x86_64-unknown-linux-gnu \
+    LISEM_MESON_CROSS_FILE=/opt/cross/meson-x86_64.cross \
+    LISEM_CROSS_PREFIX=x86_64-linux-gnu- \
+    LISEM_CROSS_PKG_CONFIG=/opt/cross/bin/x86_64-linux-gnu-pkg-config \
+    LISEM_LDD=/opt/cross/bin/x86_64-linux-gnu-ldd \
+    LISEM_STRIP=x86_64-linux-gnu-strip \
+    LISEM_TARGET_RUNNER=qemu-x86_64 \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
+    CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
+    CXX_x86_64_unknown_linux_gnu=x86_64-linux-gnu-g++ \
+    AR_x86_64_unknown_linux_gnu=x86_64-linux-gnu-ar \
+    PKG_CONFIG_ALLOW_CROSS=1 \
+    PKG_CONFIG_x86_64_unknown_linux_gnu=/opt/cross/bin/x86_64-linux-gnu-pkg-config
+
+RUN set -eux \
+    && test "$(dpkg --print-architecture)" = "arm64" \
+    && dpkg --add-architecture amd64 \
+    && printf '%s\n' \
+        'Types: deb' \
+        'URIs: http://ports.ubuntu.com/ubuntu-ports/' \
+        'Suites: noble noble-updates noble-backports' \
+        'Components: main restricted universe multiverse' \
+        'Architectures: arm64' \
+        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+        '' \
+        'Types: deb' \
+        'URIs: http://ports.ubuntu.com/ubuntu-ports/' \
+        'Suites: noble-security' \
+        'Components: main restricted universe multiverse' \
+        'Architectures: arm64' \
+        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+        '' \
+        'Types: deb' \
+        'URIs: http://archive.ubuntu.com/ubuntu/' \
+        'Suites: noble noble-updates noble-backports' \
+        'Components: main restricted universe multiverse' \
+        'Architectures: amd64' \
+        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+        '' \
+        'Types: deb' \
+        'URIs: http://security.ubuntu.com/ubuntu/' \
+        'Suites: noble-security' \
+        'Components: main restricted universe multiverse' \
+        'Architectures: amd64' \
+        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+        > /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        binutils-x86-64-linux-gnu \
+        ca-certificates \
+        ccache \
+        curl \
+        g++ \
+        g++-x86-64-linux-gnu \
+        gcc \
+        gcc-x86-64-linux-gnu \
+        git \
+        libc6-dev \
+        libfontconfig1-dev:amd64 \
+        libglib2.0-dev:amd64 \
+        libjpeg-dev:amd64 \
+        libpixman-1-dev:amd64 \
+        libpulse-dev:amd64 \
+        libwayland-dev:amd64 \
+        libx11-xcb-dev:amd64 \
+        libxcb-cursor-dev:amd64 \
+        libxcb-randr0-dev:amd64 \
+        libxcb-render0-dev:amd64 \
+        libxcb-shape0-dev:amd64 \
+        libxcb-xfixes0-dev:amd64 \
+        libxcb-xinput-dev:amd64 \
+        libxcb1-dev:amd64 \
+        libxkbcommon-dev:amd64 \
+        libxkbcommon-x11-dev:amd64 \
+        make \
+        ninja-build \
+        patch \
+        patchelf \
+        pkg-config \
+        python3 \
+        python3-venv \
+        qemu-user \
+        tar \
+    && find /usr/bin -maxdepth 1 -name 'qemu-*' ! -name 'qemu-x86_64' -delete \
+    && mkdir -p /opt/cross/bin \
+    && printf '%s\n' \
+        '#!/bin/sh' \
+        'unset PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR' \
+        'export PKG_CONFIG_LIBDIR=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig' \
+        'exec /usr/bin/pkg-config "$@"' \
+        > /opt/cross/bin/x86_64-linux-gnu-pkg-config \
+    && printf '%s\n' \
+        '#!/bin/sh' \
+        'set -eu' \
+        'loader=/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2' \
+        'if [ ! -e "$loader" ]; then' \
+        '  loader=/lib64/ld-linux-x86-64.so.2' \
+        'fi' \
+        'for target in "$@"; do' \
+        '  if [ "$#" -gt 1 ]; then' \
+        '    printf "%s:\n" "$target"' \
+        '  fi' \
+        '  qemu-x86_64 "$loader" --list "$target"' \
+        'done' \
+        > /opt/cross/bin/x86_64-linux-gnu-ldd \
+    && chmod 0755 /opt/cross/bin/x86_64-linux-gnu-pkg-config /opt/cross/bin/x86_64-linux-gnu-ldd \
+    && printf '%s\n' \
+        '[binaries]' \
+        "c = 'x86_64-linux-gnu-gcc'" \
+        "cpp = 'x86_64-linux-gnu-g++'" \
+        "ar = 'x86_64-linux-gnu-ar'" \
+        "strip = 'x86_64-linux-gnu-strip'" \
+        "pkg-config = '/opt/cross/bin/x86_64-linux-gnu-pkg-config'" \
+        "exe_wrapper = 'qemu-x86_64'" \
+        '' \
+        '[host_machine]' \
+        "system = 'linux'" \
+        "cpu_family = 'x86_64'" \
+        "cpu = 'x86_64'" \
+        "endian = 'little'" \
+        > /opt/cross/meson-x86_64.cross \
+    && curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+        | sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.95.0 --target x86_64-unknown-linux-gnu \
+    && rm -rf /opt/rustup/toolchains/*/share/doc \
+              /opt/rustup/toolchains/*/share/man \
+              /opt/rustup/toolchains/*/share/zsh \
+              /opt/rustup/downloads \
+              /opt/rustup/tmp \
+    && python3 -m venv /opt/build-tools \
+    && /opt/build-tools/bin/python -m pip install --no-cache-dir --no-compile meson==1.10.2 build \
+    && apt-get purge -y --auto-remove curl \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && find /usr/share/doc -depth -type f ! -name copyright -delete \
+    && find /usr/share/doc -depth -type d -empty -delete \
+    && rm -rf /usr/share/man/* /usr/share/info/* /usr/share/lintian/*
+
+WORKDIR /workspace
+
+CMD ["bash"]

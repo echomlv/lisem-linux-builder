@@ -4,6 +4,21 @@ on:
   push:
     tags:
       - '*'
+  workflow_dispatch:
+    inputs:
+      image_version:
+        description: 'Version label for manual build (e.g. v1.1.0-rc1)'
+        required: false
+        default: 'dev'
+      target:
+        description: 'Target image to build'
+        required: false
+        default: 'arm64-cross-x86_64'
+        type: choice
+        options:
+          - all
+          - x86_64
+          - arm64-cross-x86_64
 
 permissions:
   contents: write
@@ -14,11 +29,23 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build-and-push:
+  build-x86_64:
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'x86_64'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            ver="${{ github.ref_name }}"
+          else
+            ver="${{ inputs.image_version }}"
+          fi
+          echo "tag=${ver}" >> "$GITHUB_OUTPUT"
+          echo "numeric=${ver#v}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -35,7 +62,7 @@ jobs:
           tags: |
             type=ref,event=tag
             type=sha
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -45,23 +72,162 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          push: true
+          push: ${{ github.event_name == 'push' }}
+          load: ${{ github.event_name != 'push' }}
+          build-args: |
+            BUILD_IMAGE_VERSION=${{ steps.version.outputs.numeric }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=x86_64
+          cache-to: type=gha,scope=x86_64,mode=max
 
       - name: Create compressed Docker image archive
+        if: github.event_name == 'push'
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           image="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${RELEASE_TAG}"
-          archive="lisem-linux-builder:ubuntu24.04-x86_64-${RELEASE_TAG}.tar.gz"
+          archive="lisem-linux-builder.ubuntu24.04-x86_64-${RELEASE_TAG}.tar.gz"
           docker pull "$image"
           docker tag "$image" "lisem-linux-builder:ubuntu24.04-x86_64-${RELEASE_TAG}"
           docker save "lisem-linux-builder:ubuntu24.04-x86_64-${RELEASE_TAG}" | gzip -9 > "$archive"
+          docker image inspect "lisem-linux-builder:ubuntu24.04-x86_64-${RELEASE_TAG}" --format 'Image size: {{.Size}} bytes'
+          ls -lh "$archive"
 
-      - name: Publish GitHub Release asset
+      - name: Upload archive artifact
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-x86_64
+          path: lisem-linux-builder.ubuntu24.04-x86_64-*.tar.gz
+          retention-days: 1
+
+  build-arm64-cross-x86_64:
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'arm64-cross-x86_64'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            ver="${{ github.ref_name }}"
+          else
+            ver="${{ inputs.image_version }}"
+          fi
+          echo "tag=${ver}" >> "$GITHUB_OUTPUT"
+          echo "numeric=${ver#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=arm64-cross-x86_64-${{ steps.version.outputs.tag }}
+            type=sha,prefix=arm64-cross-x86_64-
+            type=raw,value=arm64-cross-x86_64-latest,enable=${{ github.event_name == 'push' }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build arm64 cross image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.arm64-cross-x86_64
+          platforms: linux/arm64
+          push: false
+          load: true
+          build-args: |
+            BUILD_IMAGE_VERSION=${{ steps.version.outputs.numeric }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=arm64-cross-x86_64
+          cache-to: type=gha,scope=arm64-cross-x86_64,mode=max
+
+      - name: Verify cross toolchain and report image size
+        env:
+          TEST_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:arm64-cross-x86_64-${{ steps.version.outputs.tag }}
+        run: |
+          docker image inspect "$TEST_IMAGE" --format 'Arch={{.Architecture}} OS={{.Os}} Size={{.Size}} bytes'
+          docker images "$TEST_IMAGE"
+          docker run --rm --platform linux/arm64 "$TEST_IMAGE" bash -euxc '
+            test "$(uname -m)" = "aarch64"
+            x86_64-linux-gnu-gcc --version | head -n 1
+            x86_64-linux-gnu-g++ --version | head -n 1
+            rustc --version
+            rustup target list --installed | grep -qx x86_64-unknown-linux-gnu
+            meson --version
+            ccache --version | head -n 1
+            qemu-x86_64 --version | head -n 1
+            for pc in glib-2.0 pixman-1 libjpeg libpulse fontconfig freetype2 x11-xcb xcb xkbcommon xkbcommon-x11 wayland-client wayland-cursor wayland-egl wayland-server; do
+              echo "pkg-config $pc: $(x86_64-linux-gnu-pkg-config --modversion "$pc")"
+            done
+            # Ensure /usr/share/doc/*/copyright is preserved for package_portable.py
+            test -f /usr/share/doc/libglib2.0-0t64/copyright
+            # Verify cross compile + ELF arch + x86_64-linux-gnu-ldd + qemu-x86_64 execution
+            printf "#include <stdio.h>\nint main(){puts(\"cross-ok\");return 0;}\n" > /tmp/t.c
+            x86_64-linux-gnu-gcc /tmp/t.c -o /tmp/t
+            x86_64-linux-gnu-readelf -h /tmp/t | grep -q "Advanced Micro Devices X86-64"
+            x86_64-linux-gnu-ldd /tmp/t
+            test "$(qemu-x86_64 /tmp/t)" = "cross-ok"
+            rm -f /tmp/t /tmp/t.c
+          '
+
+      - name: Push arm64 cross image to GHCR
+        if: github.event_name == 'push'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && docker push "$tag"
+          done <<< "$TAGS"
+
+      - name: Create compressed Docker image archive
+        if: github.event_name == 'push'
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          image="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:arm64-cross-x86_64-${RELEASE_TAG}"
+          archive="lisem-linux-builder.ubuntu24.04-arm64-cross-x86_64-${RELEASE_TAG}.tar.gz"
+          docker tag "$image" "lisem-linux-builder:ubuntu24.04-arm64-cross-x86_64-${RELEASE_TAG}"
+          docker save "lisem-linux-builder:ubuntu24.04-arm64-cross-x86_64-${RELEASE_TAG}" | gzip -9 > "$archive"
+          ls -lh "$archive"
+
+      - name: Upload archive artifact
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-arm64-cross-x86_64
+          path: lisem-linux-builder.ubuntu24.04-arm64-cross-x86_64-*.tar.gz
+          retention-days: 1
+
+  publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [build-x86_64, build-arm64-cross-x86_64]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download image archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Publish GitHub Release assets
         uses: softprops/action-gh-release@v2
         with:
-          files: lisem-linux-builder:ubuntu24.04-x86_64-${{ github.ref_name }}.tar.gz
+          files: release-assets/*.tar.gz
