@@ -104,7 +104,7 @@ jobs:
             test -f /usr/share/doc/libstdc++6/copyright
             printf "#include <stdio.h>\nint main(){puts(\"c-ok\");return 0;}\n" > /tmp/t.c
             gcc /tmp/t.c -o /tmp/t && test "$(/tmp/t)" = "c-ok"
-            printf "#include <iostream>\nint main(){std::cout<<\"cpp-ok\\n\";return 0;}\n" > /tmp/t.cpp
+            printf "%s\n" "#include <iostream>" "int main(){std::cout<<\"cpp-ok\"<<std::endl;return 0;}" > /tmp/t.cpp
             g++ /tmp/t.cpp -o /tmp/tcpp && ldd /tmp/tcpp | grep -q libstdc++.so.6 && test "$(/tmp/tcpp)" = "cpp-ok"
             rm -f /tmp/t /tmp/t.c /tmp/tcpp /tmp/t.cpp
           '
@@ -216,7 +216,7 @@ jobs:
             x86_64-linux-gnu-ldd /tmp/t
             test "$(qemu-x86_64 /tmp/t)" = "cross-ok"
             # Verify C++ runtime (libstdc++6:amd64) resolves for lisa-camera packaging
-            printf "#include <iostream>\nint main(){std::cout<<\"cpp-ok\\n\";return 0;}\n" > /tmp/t.cpp
+            printf "%s\n" "#include <iostream>" "int main(){std::cout<<\"cpp-ok\"<<std::endl;return 0;}" > /tmp/t.cpp
             x86_64-linux-gnu-g++ /tmp/t.cpp -o /tmp/tcpp
             x86_64-linux-gnu-ldd /tmp/tcpp | grep -q "/lib/x86_64-linux-gnu/libstdc++.so.6"
             test -f /usr/share/doc/libstdc++6/copyright
